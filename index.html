@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Interactive Shape Editor</title>
+<style>
+  body { font-family: Arial, sans-serif; margin: 16px; }
+  #toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  button, select { padding: 6px 10px; }
+  .color { width: 28px; height: 28px; border: 1px solid #555; cursor: pointer; padding: 0; }
+  canvas { border: 1px solid #333; display: block; background: #f4f4f4; }
+</style>
+</head>
+<body>
+<h1>Interactive Shape Editor</h1>
+
+<div id="toolbar">
+  <label>Shape:
+    <select id="shapeType">
+      <option value="triangle">Triangle</option>
+      <option value="square">Square</option>
+    </select>
+  </label>
+
+  <span>Color:</span>
+  <button class="color" data-color="1,0,0" style="background:red" aria-label="Red"></button>
+  <button class="color" data-color="0,0.6,0" style="background:green" aria-label="Green"></button>
+  <button class="color" data-color="0,0,1" style="background:blue" aria-label="Blue"></button>
+  <button class="color" data-color="1,0.65,0" style="background:orange" aria-label="Orange"></button>
+  <button class="color" data-color="0.5,0,0.5" style="background:purple" aria-label="Purple"></button>
+  <button class="color" data-color="0,0,0" style="background:black" aria-label="Black"></button>
+
+  <button id="rotateLeft">Rotate Left</button>
+  <button id="rotateRight">Rotate Right</button>
+  <button id="scaleUp">Scale Up</button>
+  <button id="scaleDown">Scale Down</button>
+  <button id="deleteShape">Delete Selected</button>
+  <button id="clearCanvas">Clear Canvas</button>
+</div>
+
+<canvas id="glCanvas" width="800" height="550"></canvas>
+<p>Click empty space to add a shape. Click a shape to select it, then drag to move it. Arrow keys move, Q/E rotate, and +/- scale the selected shape.</p>
+
+<script>
+"use strict";
+
+// Vertex shader: applies the model matrix to every vertex.
+const vertexShaderSource = `
+  attribute vec2 aPosition;
+  uniform mat4 uModelMatrix;
+  void main() {
+    gl_Position = uModelMatrix * vec4(aPosition, 0.0, 1.0);
+  }
+`;
+
+// Fragment shader: receives the shape color through a uniform.
+const fragmentShaderSource = `
+  precision mediump float;
+  uniform vec4 uColor;
+  void main() {
+    gl_FragColor = uColor;
+  }
+`;
+
+const canvas = document.getElementById("glCanvas");
+const gl = canvas.getContext("webgl");
+
+if (!gl) {
+  alert("WebGL is not supported in this browser.");
+  throw new Error("WebGL not supported");
+}
+
+function createShader(type, source) {
+  const shader = gl.createShader(type);
+  gl.shaderSource(shader, source);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    throw new Error(gl.getShaderInfoLog(shader));
+  }
+  return shader;
+}
+
+const program = gl.createProgram();
+gl.attachShader(program, createShader(gl.VERTEX_SHADER, vertexShaderSource));
+gl.attachShader(program, createShader(gl.FRAGMENT_SHADER, fragmentShaderSource));
+gl.linkProgram(program);
+if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+  throw new Error(gl.getProgramInfoLog(program));
+}
+gl.useProgram(program);
+
+const aPosition = gl.getAttribLocation(program, "aPosition");
+const uModelMatrix = gl.getUniformLocation(program, "uModelMatrix");
+const uColor = gl.getUniformLocation(program, "uColor");
+
+// One reusable buffer for triangles and one reusable buffer for squares.
+// Each starts with the center vertex, followed by boundary vertices,
+// so both can be drawn with gl.TRIANGLE_FAN.
+function createShapeBuffer(vertices) {
+  const buffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW);
+  return { buffer: buffer, count: vertices.length / 2 };
+}
+
+const buffers = {
+  triangle: createShapeBuffer([
+    0.0, 0.0,       // center
+    0.0, 0.16,
+    -0.14, -0.11,
+    0.14, -0.11,
+    0.0, 0.16       // repeat first boundary vertex to close the fan
+  ]),
+  square: createShapeBuffer([
+    0.0, 0.0,       // center
+    -0.13, 0.13,
+    0.13, 0.13,
+    0.13, -0.13,
+    -0.13, -0.13,
+    -0.13, 0.13     // repeat first boundary vertex to close the fan
+  ])
+};
+
+const shapes = [];
+let selectedShape = null;
+let selectedColor = [1, 0, 0];
+let dragging = false;
+let dragOffset = { x: 0, y: 0 };
+
+// Build a column-major model matrix: translation * rotation * scale.
+function modelMatrix(shape, extraScale) {
+  const aspect = canvas.height / canvas.width;
+  const scale = shape.scale * (extraScale || 1);
+  const sx = scale * aspect;
+  const sy = scale;
+  const c = Math.cos(shape.rotation);
+  const s = Math.sin(shape.rotation);
+
+  return new Float32Array([
+    c * sx, s * sx, 0, 0,
+    -s * sy, c * sy, 0, 0,
+    0, 0, 1, 0,
+    shape.x, shape.y, 0, 1
+  ]);
+}
+
+function drawShape(shape, color, extraScale) {
+  const shapeBuffer = buffers[shape.type];
+  gl.bindBuffer(gl.ARRAY_BUFFER, shapeBuffer.buffer);
+  gl.enableVertexAttribArray(aPosition);
+  gl.vertexAttribPointer(aPosition, 2, gl.FLOAT, false, 0, 0);
+  gl.uniformMatrix4fv(uModelMatrix, false, modelMatrix(shape, extraScale));
+  gl.uniform4f(uColor, color[0], color[1], color[2], 1.0);
+  gl.drawArrays(gl.TRIANGLE_FAN, 0, shapeBuffer.count);
+}
+
+function render() {
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(0.96, 0.96, 0.96, 1.0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+
+  for (const shape of shapes) {
+    // Draw a larger white copy behind the selected shape as its highlight.
+    if (shape === selectedShape) {
+      drawShape(shape, [1, 1, 1], 1.18);
+      drawShape(shape, [0, 0, 0], 1.10);
+    }
+    drawShape(shape, shape.color, 1);
+  }
+}
+
+// Convert mouse pixels to WebGL clip coordinates.
+function mouseToWebGL(event) {
+  const rect = canvas.getBoundingClientRect();
+  const x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+  const y = 1 - ((event.clientY - rect.top) / rect.height) * 2;
+  return { x: x, y: y };
+}
+
+// Convert a WebGL point into a shape's local coordinates for hit testing.
+function toLocal(shape, point) {
+  const aspect = canvas.height / canvas.width;
+  let dx = (point.x - shape.x) / (shape.scale * aspect);
+  let dy = (point.y - shape.y) / shape.scale;
+  const c = Math.cos(-shape.rotation);
+  const s = Math.sin(-shape.rotation);
+  return {
+    x: c * dx - s * dy,
+    y: s * dx + c * dy
+  };
+}
+
+function pointInTriangle(p) {
+  const a = { x: 0, y: 0.16 };
+  const b = { x: -0.14, y: -0.11 };
+  const c = { x: 0.14, y: -0.11 };
+  const d1 = (p.x - b.x) * (a.y - b.y) - (a.x - b.x) * (p.y - b.y);
+  const d2 = (p.x - c.x) * (b.y - c.y) - (b.x - c.x) * (p.y - c.y);
+  const d3 = (p.x - a.x) * (c.y - a.y) - (c.x - a.x) * (p.y - a.y);
+  const hasNegative = d1 < 0 || d2 < 0 || d3 < 0;
+  const hasPositive = d1 > 0 || d2 > 0 || d3 > 0;
+  return !(hasNegative && hasPositive);
+}
+
+function hitTest(shape, point) {
+  const p = toLocal(shape, point);
+  if (shape.type === "square") {
+    return Math.abs(p.x) <= 0.13 && Math.abs(p.y) <= 0.13;
+  }
+  return pointInTriangle(p);
+}
+
+canvas.addEventListener("mousedown", function (event) {
+  const point = mouseToWebGL(event);
+
+  // Select the topmost shape under the mouse.
+  selectedShape = null;
+  for (let i = shapes.length - 1; i >= 0; i--) {
+    if (hitTest(shapes[i], point)) {
+      selectedShape = shapes[i];
+      break;
+    }
+  }
+
+  if (selectedShape) {
+    dragging = true;
+    dragOffset = {
+      x: selectedShape.x - point.x,
+      y: selectedShape.y - point.y
+    };
+  } else {
+    // Clicking empty canvas space creates the currently chosen shape.
+    selectedShape = {
+      type: document.getElementById("shapeType").value,
+      x: point.x,
+      y: point.y,
+      rotation: 0,
+      scale: 1,
+      color: selectedColor.slice()
+    };
+    shapes.push(selectedShape);
+  }
+
+  render();
+});
+
+canvas.addEventListener("mousemove", function (event) {
+  if (!dragging || !selectedShape) return;
+  const point = mouseToWebGL(event);
+  selectedShape.x = point.x + dragOffset.x;
+  selectedShape.y = point.y + dragOffset.y;
+  render();
+});
+
+window.addEventListener("mouseup", function () {
+  dragging = false;
+});
+
+function moveSelected(dx, dy) {
+  if (!selectedShape) return;
+  selectedShape.x += dx;
+  selectedShape.y += dy;
+  render();
+}
+
+function rotateSelected(angle) {
+  if (!selectedShape) return;
+  selectedShape.rotation += angle;
+  render();
+}
+
+function scaleSelected(factor) {
+  if (!selectedShape) return;
+  selectedShape.scale = Math.max(0.2, Math.min(3, selectedShape.scale * factor));
+  render();
+}
+
+document.getElementById("rotateLeft").addEventListener("click", function () {
+  rotateSelected(Math.PI / 12);
+});
+document.getElementById("rotateRight").addEventListener("click", function () {
+  rotateSelected(-Math.PI / 12);
+});
+document.getElementById("scaleUp").addEventListener("click", function () {
+  scaleSelected(1.1);
+});
+document.getElementById("scaleDown").addEventListener("click", function () {
+  scaleSelected(0.9);
+});
+document.getElementById("deleteShape").addEventListener("click", function () {
+  if (!selectedShape) return;
+  shapes.splice(shapes.indexOf(selectedShape), 1);
+  selectedShape = null;
+  render();
+});
+document.getElementById("clearCanvas").addEventListener("click", function () {
+  shapes.length = 0;
+  selectedShape = null;
+  render();
+});
+
+document.querySelectorAll(".color").forEach(function (button) {
+  button.addEventListener("click", function () {
+    selectedColor = button.dataset.color.split(",").map(Number);
+    if (selectedShape) {
+      selectedShape.color = selectedColor.slice();
+      render();
+    }
+  });
+});
+
+window.addEventListener("keydown", function (event) {
+  if (!selectedShape) return;
+  const step = 0.03;
+
+  switch (event.key) {
+    case "ArrowLeft": moveSelected(-step, 0); event.preventDefault(); break;
+    case "ArrowRight": moveSelected(step, 0); event.preventDefault(); break;
+    case "ArrowUp": moveSelected(0, step); event.preventDefault(); break;
+    case "ArrowDown": moveSelected(0, -step); event.preventDefault(); break;
+    case "q": case "Q": rotateSelected(Math.PI / 12); break;
+    case "e": case "E": rotateSelected(-Math.PI / 12); break;
+    case "+": case "=": scaleSelected(1.1); break;
+    case "-": case "_": scaleSelected(0.9); break;
+  }
+});
+
+render();
+</script>
+</body>
+</html>
