@@ -30,7 +30,6 @@
   <button class="color" data-color="1,0.65,0" style="background:orange" aria-label="Orange"></button>
   <button class="color" data-color="0.5,0,0.5" style="background:purple" aria-label="Purple"></button>
   <button class="color" data-color="0,0,0" style="background:black" aria-label="Black"></button>
-
   <button id="rotateLeft">Rotate Left</button>
   <button id="rotateRight">Rotate Right</button>
   <button id="scaleUp">Scale Up</button>
@@ -44,7 +43,6 @@
 
 <script>
 "use strict";
-
 // Vertex shader: applies the model matrix to every vertex.
 const vertexShaderSource = `
   attribute vec2 aPosition;
@@ -53,7 +51,6 @@ const vertexShaderSource = `
     gl_Position = uModelMatrix * vec4(aPosition, 0.0, 1.0);
   }
 `;
-
 // Fragment shader: receives the shape color through a uniform.
 const fragmentShaderSource = `
   precision mediump float;
@@ -62,7 +59,6 @@ const fragmentShaderSource = `
     gl_FragColor = uColor;
   }
 `;
-
 const canvas = document.getElementById("glCanvas");
 const gl = canvas.getContext("webgl");
 
@@ -103,7 +99,6 @@ function createShapeBuffer(vertices) {
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW);
   return { buffer: buffer, count: vertices.length / 2 };
 }
-
 const buffers = {
   triangle: createShapeBuffer([
     0.0, 0.0,       // center
@@ -121,13 +116,11 @@ const buffers = {
     -0.13, 0.13     // repeat first boundary vertex to close the fan
   ])
 };
-
 const shapes = [];
 let selectedShape = null;
 let selectedColor = [1, 0, 0];
 let dragging = false;
 let dragOffset = { x: 0, y: 0 };
-
 // Build a column-major model matrix: translation * rotation * scale.
 function modelMatrix(shape, extraScale) {
   const aspect = canvas.height / canvas.width;
@@ -144,7 +137,6 @@ function modelMatrix(shape, extraScale) {
     shape.x, shape.y, 0, 1
   ]);
 }
-
 function drawShape(shape, color, extraScale) {
   const shapeBuffer = buffers[shape.type];
   gl.bindBuffer(gl.ARRAY_BUFFER, shapeBuffer.buffer);
@@ -154,7 +146,6 @@ function drawShape(shape, color, extraScale) {
   gl.uniform4f(uColor, color[0], color[1], color[2], 1.0);
   gl.drawArrays(gl.TRIANGLE_FAN, 0, shapeBuffer.count);
 }
-
 function render() {
   gl.viewport(0, 0, canvas.width, canvas.height);
   gl.clearColor(0.96, 0.96, 0.96, 1.0);
@@ -169,7 +160,6 @@ function render() {
     drawShape(shape, shape.color, 1);
   }
 }
-
 // Convert mouse pixels to WebGL clip coordinates.
 function mouseToWebGL(event) {
   const rect = canvas.getBoundingClientRect();
@@ -177,7 +167,6 @@ function mouseToWebGL(event) {
   const y = 1 - ((event.clientY - rect.top) / rect.height) * 2;
   return { x: x, y: y };
 }
-
 // Convert a WebGL point into a shape's local coordinates for hit testing.
 function toLocal(shape, point) {
   const aspect = canvas.height / canvas.width;
@@ -190,7 +179,6 @@ function toLocal(shape, point) {
     y: s * dx + c * dy
   };
 }
-
 function pointInTriangle(p) {
   const a = { x: 0, y: 0.16 };
   const b = { x: -0.14, y: -0.11 };
@@ -202,7 +190,6 @@ function pointInTriangle(p) {
   const hasPositive = d1 > 0 || d2 > 0 || d3 > 0;
   return !(hasNegative && hasPositive);
 }
-
 function hitTest(shape, point) {
   const p = toLocal(shape, point);
   if (shape.type === "square") {
@@ -210,10 +197,8 @@ function hitTest(shape, point) {
   }
   return pointInTriangle(p);
 }
-
 canvas.addEventListener("mousedown", function (event) {
   const point = mouseToWebGL(event);
-
   // Select the topmost shape under the mouse.
   selectedShape = null;
   for (let i = shapes.length - 1; i >= 0; i--) {
@@ -222,7 +207,6 @@ canvas.addEventListener("mousedown", function (event) {
       break;
     }
   }
-
   if (selectedShape) {
     dragging = true;
     dragOffset = {
@@ -241,10 +225,8 @@ canvas.addEventListener("mousedown", function (event) {
     };
     shapes.push(selectedShape);
   }
-
   render();
 });
-
 canvas.addEventListener("mousemove", function (event) {
   if (!dragging || !selectedShape) return;
   const point = mouseToWebGL(event);
@@ -252,30 +234,25 @@ canvas.addEventListener("mousemove", function (event) {
   selectedShape.y = point.y + dragOffset.y;
   render();
 });
-
 window.addEventListener("mouseup", function () {
   dragging = false;
 });
-
 function moveSelected(dx, dy) {
   if (!selectedShape) return;
   selectedShape.x += dx;
   selectedShape.y += dy;
   render();
 }
-
 function rotateSelected(angle) {
   if (!selectedShape) return;
   selectedShape.rotation += angle;
   render();
 }
-
 function scaleSelected(factor) {
   if (!selectedShape) return;
   selectedShape.scale = Math.max(0.2, Math.min(3, selectedShape.scale * factor));
   render();
 }
-
 document.getElementById("rotateLeft").addEventListener("click", function () {
   rotateSelected(Math.PI / 12);
 });
@@ -299,7 +276,6 @@ document.getElementById("clearCanvas").addEventListener("click", function () {
   selectedShape = null;
   render();
 });
-
 document.querySelectorAll(".color").forEach(function (button) {
   button.addEventListener("click", function () {
     selectedColor = button.dataset.color.split(",").map(Number);
@@ -309,11 +285,10 @@ document.querySelectorAll(".color").forEach(function (button) {
     }
   });
 });
-
 window.addEventListener("keydown", function (event) {
   if (!selectedShape) return;
   const step = 0.03;
-
+  
   switch (event.key) {
     case "ArrowLeft": moveSelected(-step, 0); event.preventDefault(); break;
     case "ArrowRight": moveSelected(step, 0); event.preventDefault(); break;
@@ -325,7 +300,6 @@ window.addEventListener("keydown", function (event) {
     case "-": case "_": scaleSelected(0.9); break;
   }
 });
-
 render();
 </script>
 </body>
