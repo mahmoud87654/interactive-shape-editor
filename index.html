@@ -110,13 +110,14 @@ let dragOffset = { x: 0, y: 0 };
 function modelMatrix(shape, extraScale) {
   const aspect = canvas.height / canvas.width;
   const scale = shape.scale * (extraScale || 1);
-  const sx = scale * aspect;
-  const sy = scale;
   const c = Math.cos(shape.rotation);
   const s = Math.sin(shape.rotation);
+  // Use the same scale for x and y so the shape keeps its proportions.
+  // Apply the aspect correction after rotation to compensate for the
+  // canvas not being square.
   return new Float32Array([
-    c * sx, s * sx, 0, 0,
-    -s * sy, c * sy, 0, 0,
+    aspect * c * scale, s * scale, 0, 0,
+    -aspect * s * scale, c * scale, 0, 0,
     0, 0, 1, 0,
     shape.x, shape.y, 0, 1
   ]);
